@@ -124,6 +124,24 @@ are in [COMPILER.md](COMPILER.md), the special registers as read on the FM-1 in 
   the instruction's is open.
   `reti` and `usp` read values that stay fixed within a batch and differ between batches (ROM state, untested).
 
+### FM-1 debug and fault delivery
+
+See [CPU0 measurements](DEBUG.md#cpu0-debug-comparators-on-ac791n) [fm1-debug]. The AC79 SDK
+[ac79-sdk] at `d179b4484759423312073f5fbb232501aa491047` declares the following per-core
+registers in `include_lib/driver/cpu/wl82/asm/csfr.h`. `cpu/wl82/debug.c` supplies the
+status names and initialization examples. The offsets are from CPU0 `0x01EEF000`.
+
+- `ETM_CON` (+0x1C0): mode 2 in bits 11:8 fired before the test access. Which events
+  does it select? How do subword accesses compare against the address and data bounds?
+- How can firmware refresh `WP0_PC` and resume `ETM_PC0`…`ETM_PC3` after a match?
+  Further watchpoint events arrived despite stale history. Toggling bit 0 did not help.
+- `EMU_SSP_H/L`, `EMU_USP_H/L` (+0xD8…E4): upper edges and execution on the system
+  stack remain open. The measured floor crossing was on the main stack.
+- `BPCON`, `BSP`, `BP0`…`BP3` (+0x80…94): establish debug stack selection, simultaneous
+  matches, nesting, and behaviour within `rep`. Test CPU1 separately.
+- `DBG_CON` bit 21 read as one when the second fault was suppressed, zero after the
+  bit-18 command. Its independent meaning and per-core scope are open.
+
 ## ABI and object files
 
 - The C ABI is in [ABI.md](ABI.md); its §9 lists what it could not determine (alignment the linker

@@ -201,8 +201,12 @@ instruction words [kagaimiq-jielie]), if/then/else blocks [virtualabs-ghidra], f
 
 In the ROM download context, `cli` clears `icfg` bit 9 and `sti` sets it. `cli.r` also returns the previous
 `icfg` in its operand register; `sti.r` takes bit 9 from the operand without replacing the other observed
-bits. Flags stay unchanged. These are the tested state changes; interrupt delivery was not measured
+bits. Flags stay unchanged. That run did not measure interrupt delivery
 [hardware, hw/fm1-2026-10-24-v4].
+
+Later [application tests](../hw/fm1-2026-10-24-app3/README.md) found that a pending `swi`
+waited while either `icfg` bit 8 or bit 9 was clear. This result concerns software interrupts.
+For saved PCs, restart and delayed delivery see [FM-1 debug and exception tests](DEBUG.md).
 
 RAM-target probes select `reti` for `rti`/`rtns`, `retx` for `rtx`/`rthw`, `rete` for `rte`, and `rets` for
 `rtss`, without visible changes to flags, current `sp` or `icfg` in this context. `callns.r` is unresolved:
