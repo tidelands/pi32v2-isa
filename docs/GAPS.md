@@ -66,11 +66,13 @@ are in [COMPILER.md](COMPILER.md), the special registers as read on the FM-1 in 
 - Control effects still open: `callns.r` selects rets/reti/retx/rete by the encoded field low two bits
   in controlled [run-5](../hw/fm1-2026-10-24-v5/README.md) probes of all sixteen fields, with flags 0 and 15;
   its mode effects, mode changes of the return variants and
-  `gotoss.xl`, icfg bits other than bits 8/9, event delivery/consumption, recursive/non-owner lock behavior and barrier ordering.
+  `gotoss.xl`, icfg bits other than bits 8/9, event delivery/consumption and barrier ordering.
   [Run app4](../hw/fm1-2026-10-24-app4/README.md) demonstrates shared lock exclusion: CPU1 waits
   until CPU0 releases, and two locked concurrent counter runs retain all 2000 increments; the unlocked
-  control retains 1455. Implicit ordering, fairness and every ownership edge are not established.
-  Its 1000-iteration message-passing/store-buffering probes see no stale payload/both-zero result with
+  control retains 1455. On the FM-1 either core can release the other's lock. CPU1's second
+  `lockset` waited until CPU0 issued `lockclr` [fm1-edges]. Software should enforce ownership
+  and avoid recursive acquisition. Fairness and implicit ordering remain open.
+  App4's 1000-iteration message-passing/store-buffering probes see no stale payload/both-zero result with
   or without the optional test fences; their common protocol synchronizes, so csync guarantees remain open.
   The rete-only pops and a multi-register `pop.srmask` sequence initially hung, then completed on a
   motherboard USB port; the earlier failures are not established as instruction traps. `hbkpt` hung
@@ -116,9 +118,13 @@ are in [COMPILER.md](COMPILER.md), the special registers as read on the FM-1 in 
   misaligned word loads, the tested canonical unnamed integer/floating branches, and the four non-round-tripping floating
   branch conditions (`!=`, `u==`, `uno`, `ord`). Run 4 also observed resets in both `btbclr` cases,
   `syscall`, `idle`, one of two `sevg` cases and the r7/r15 `callns` cases with flags 15. These are
-  observations in the ROM runner, not proof of intrinsic traps. The `mem2.hh.rh` forms run as 16 x 32
+  observations in the ROM runner. An FM-1 application handler identified illegal-instruction
+  exceptions for [29 specific cases](ISA.md#7-interrupts-exceptions-and-modes) [fm1-edges].
+  Other selectors and contexts remain open. The `mem2.hh.rh` forms run as 16 x 32
   multiplies. The seven unnamed block forms ran like AND-zero blocks in the tested operand grid.
-- The `.c` pushes store exactly what the plain pushes do; what `c` changes is unknown. One timing of 50,000 push and
+- The `.c` pushes store exactly what the plain pushes do; what `c` changes is unknown. With initial
+  `psr` 15, both variants preserved the flags for `{r1-r0}` and `{rets,r1-r0}` and cleared the
+  live flags after saving the old `psr` for `{psr,rets}` [fm1-edges]. One timing of 50,000 push and
   pop pairs each took 2943 us with plain pushes and 3056 us with `.c`
   ([hw/xiaodu-2026-12-10-copex](../hw/xiaodu-2026-12-10-copex/README.md)); it was not repeated, so whether the 4% are
   the instruction's is open.

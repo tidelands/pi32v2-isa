@@ -11,6 +11,8 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 HW = Path(__file__).resolve().parent.parent / "tools" / "hwtest"
 sys.path.insert(0, str(HW))
@@ -18,6 +20,34 @@ import analyze  # noqa: E402
 import check  # noqa: E402
 import fm1app  # noqa: E402
 import gen  # noqa: E402
+from semantics import m2, v3  # noqa: E402
+
+
+class HardwareModels(unittest.TestCase):
+    def test_npc_base_before_offset(self):
+        # At a halfword boundary the two forms read different words.
+        regs = [0, 16]
+        for pc, register, immediate in [(0x100, 0x104, 0x104), (0x102, 0x104, 0x108)]:
+            st = SimpleNamespace(stub=pc)
+            with patch.object(m2, "code_word", return_value=42) as read:
+                m2.ld_w_npc_r(regs, 0, {"r": 0, "s": 1}, st)
+                read.assert_called_once_with(regs, 0, st, register + 16)
+                read.reset_mock()
+                m2.ld_w_npc(regs, 0, {"r": 0, "n": -8}, st)
+                read.assert_called_once_with(regs, 0, st, immediate - 8)
+
+    def test_register_rep_boundaries(self):
+        for count, iterations, left in [(0, 0, 0), (1, 1, 0), (31, 31, 0), (32, 1, 31),
+                                        (33, 2, 31), (63, 32, 31), (64, 1, 63)]:
+            with self.subTest(count=count):
+                regs = [0, count, 0, 0, 0, 0, 0, 5]
+                result = v3.MODELS["rep"](regs, 15, {"r": 1, "n": 4}, None)
+                self.assertEqual(result, {"regs": {1: left, 7: 5 + 2 * iterations},
+                                          "flags": 0 if iterations else 15})
+
+    def test_immediate_rep_32(self):
+        result = v3.MODELS["rep.i"]([0] * 8, 15, {"b": 2, "n": 32}, None)
+        self.assertEqual(result, {"regs": {7: 32}, "flags": 0})
 
 
 @unittest.skipUnless(shutil.which("cpp"), "needs GNU cpp")

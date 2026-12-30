@@ -34,7 +34,7 @@ prints, which its assembler also accepts as `sr<n>` [oracle]:
 | `sr3` | `rets` | return address from a subroutine call | what was written to it, cut to bits 26..1: bit 0 and bits 31..27 read back as 0 |
 | `sr4` | (none) | not yet known; printed `sr4` | 0 |
 | `sr5` | `psr` | processor status | the flags N Z C V in bits 3..0, the rest 0; pushing it (not reading it) clears the flags |
-| `sr6` | `cnum` | not yet known (core number?) | 0 |
+| `sr6` | `cnum` | core number on AC791N: 0 on CPU0, 1 on [CPU1](CPU1.md) [fm1-edges] | 0 |
 | `sr7` | `uspn` | not yet known [oracle] | 0 |
 | `sr8` | `sspn` | not yet known [oracle] | 0 |
 | `sr9` | `icfgn` | not yet known [oracle] | 0 |
@@ -62,15 +62,15 @@ whereas popping `pc` transferred control and advanced `sp`. The dedicated `uspn`
 normal `usp`/`ssp` banks in the ROM context, although their generic special-register interfaces continued
 to read zero. Other modes and hidden bank state remain untested [hardware].
 
-Some loads address memory relative to `npc` (`r1 = [npc + r2]`, `ld.w.npc`) [oracle]. On the FM-1 `npc` is the
-address of the instruction plus 4, rounded up to a word boundary: an instruction on a word boundary reads the
-word 4 bytes after its own address (for the 6-byte `ld.w.npc` that starts inside the instruction), and the 6-byte `ld.w.npc` at 2 mod 4
-read from its address plus 6; the sum with the offset must be word-aligned, or the chip resets
-[hardware, hw/fm1-2026-10-24-v2, `followup5-m-npc.jsonl`]. For the 4-byte `ld.w.npc.r` at 2 mod 4 the base is
-its address plus 2: there the sum is rounded down [hardware, hw/xiaodu-2026-12-10-copex].
+For FM-1 `npc`-relative word loads, round the address immediately after the instruction **down**
+to a word boundary, then add the offset. At a word-aligned PC both forms use PC + 4. At PC ≡ 2
+(mod 4), the four-byte `ld.w.npc.r` uses PC + 2 and the six-byte `ld.w.npc` uses PC + 6.
+The effective address must be word-aligned to avoid an alignment exception [hardware,
+hw/fm1-2026-10-24-v2 `followup5-m-npc.jsonl`, hw/xiaodu-2026-12-10-copex, fm1-edges].
 
-There is also a condition flag, `cc`, set directly by `cc = 0` / `cc = 1` [kagaimiq-jielie]. **Pending:**
-which instructions set and test it.
+`cc` is carry (`psr` bit 1). `cc = 0` clears it and `cc = 1` sets it without changing N, Z or V.
+`ifcs` branches when set and `ifcc` when clear [fm1-edges]. See [COMPILER.md](COMPILER.md)
+for arithmetic flag effects.
 
 ## 3. Assembly syntax
 
@@ -181,10 +181,16 @@ Known so far [oracle, compiler; evidence in [COMPILER.md](COMPILER.md)]:
   floating conditions are also true when an operand is NaN.
 
 - `rep` repeats the block after it: `rep r1 {` takes the count from a register, `rep 3 {` from a number
-  (1..32); the body is 2..32 bytes (1..16 words). A register that holds 0 skips the body and stays 0.
-- Blocks do not nest, except an `if` inside a `rep`. On the chip an `if` right after another `if`'s opener does not test
-  its own condition, a `rep` in an `if` block still runs its body once when the condition is false, and a `rep` of 2
-  around a `rep` of 2 runs the inner body 3 times [hardware, hw/xiaodu-2026-12-10-copex].
+  (1..32); the body is 2..32 bytes (1..16 words). A register count `c` below 32 runs the body
+  `c` times and leaves zero, so zero skips it. At 32 and above one `rep` runs `(c & 31) + 1`
+  times and subtracts that many from the register. For example, 32 runs once and leaves 31
+  [hardware, [groups 4–5](../hw/fm1-2026-11-15-excprobe/README.md), fm1-edges].
+- Do not assume ordinary block nesting. In the Xiaodu tests an `if` inside a `rep` worked, an `if`
+  immediately inside another `if` ignored its own condition, and a `rep` of 2 around a `rep` of 2
+  ran the inner body 3 times. A `rep` of 2 inside a false `if` still ran its body once
+  [hardware, hw/xiaodu-2026-12-10-copex]. On the FM-1, with a two-unit `if` covering the `rep`
+  opener and a two-byte increment, a `rep` of 3 ran that increment twice when false and three
+  times when true. The next increment ran once in both cases [fm1-edges].
 - The partner of `A #` must be a 16-bit load or store: with a 16-bit or a 32-bit addition there, `A` ran and the
   addition did nothing, without a trap [hardware, the same run].
 - The closing `}` of a block takes no bytes; a `rep` body's length is in the `rep` word, an `if` block's
@@ -193,9 +199,7 @@ Known so far [oracle, compiler; evidence in [COMPILER.md](COMPILER.md)]:
 - The vector compares `all`/`any`/`cmp(...) (v)` in F000..F7FF print without the `#` other twins carry.
 - `.pin` post-increment steps by the access size only (±4, ±2, ±1), the sign picked by one bit.
 
-**Pending:** which `psr` bits are sign, overflow and zero, and which instructions write the flags; `rep`
-hardware loops (`rep` takes a count register and covers the following
-instruction words [kagaimiq-jielie]), if/then/else blocks [virtualabs-ghidra], flags, delay slots if any.
+**Pending:** general nesting rules and delay slots, if any.
 
 ## 7. Interrupts, exceptions and modes
 
@@ -205,9 +209,25 @@ bits. Flags stay unchanged. These are the tested state changes; interrupt delive
 [hardware, hw/fm1-2026-10-24-v4].
 
 RAM-target probes select `reti` for `rti`/`rtns`, `retx` for `rtx`/`rthw`, `rete` for `rte`, and `rets` for
-`rtss`, without visible changes to flags, current `sp` or `icfg` in this context. `callns.r` is unresolved:
-the operand and flags affect its behavior; see the entry's notes and run 4. `gotoss.xl` saved the next PC
-in `rets` and used an offset relative to that PC. Mode switching remains **pending** [hardware].
+`rtss`, without visible changes to flags, current `sp` or `icfg` in this context. `gotoss.xl` saved
+the next PC in `rets` and used an offset relative to that PC [hardware]. In controlled
+[run 5](../hw/fm1-2026-10-24-v5/README.md) probes, `callns rX` followed `rets`, `reti`, `retx`
+or `rete` for `X & 3` equal to 0, 1, 2 or 3 respectively, with either flag pattern (0 or 15).
+The named GPR pointed elsewhere. The FM-1 application also confirmed the four targets for
+`r0`..`r3` [fm1-edges]. Mode switching remains **pending**.
+
+On the FM-1, an application handler recorded vector 1 with `EMU_MSG = 2` (illegal instruction)
+for these 29 cases [fm1-edges]:
+
+- All six `mem2.hh.i` multiplies with aligned distinct pointers and zero strides.
+- Register and pair forms of vector `all`, `any` and `cmp` with unnamed conditions 4 and 14.
+- Long integer branches with conditions 4 and 14 (register, immediate and modified immediate),
+  and floating register branches with conditions 4–7 and 14.
+
+Seven increments after the instruction completed before entry. Saved `reti` was 18 or 20 bytes
+past the start for the four- or six-byte forms respectively. These offsets are specific to the
+probe. A misaligned word load instead gave `EMU_MSG = 1` after returning the aligned-down word
+[fm1-edges, [alignment probes](../hw/fm1-2026-11-15-excprobe/README.md)].
 
 Other context known so far: separate return registers for interrupts, exceptions and emulation (`reti`,
 `retx`, `rete`), and user and supervisor stack pointers (`usp`, `ssp`) [kagaimiq-jielie]. Firmware switches

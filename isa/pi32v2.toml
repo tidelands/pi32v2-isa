@@ -2475,10 +2475,10 @@ body = "n"
 encoding = ["00000011nnnnrrrr"]
 fields = { r = "gpr", n = { kind = "uimm", letters = "n", scale = 2, add = 2 } }
 group = "control"
-summary = "Hardware loop: run the next N bytes (2..32) as many times as the register says; the register counts down to 0."
+summary = "Repeat the next N bytes (2..32) at most 32 times. For count < 32 run count times, otherwise run (count & 31) + 1 times. Subtract the iterations from the register."
 status = "confirmed"
 sources = ["oracle", "hardware"]
-notes = "objdump prints the body after this line, indented, then a line with }. JieLi's assembler takes `rep r1 {` + body + `}` and works out N (the body's length in bytes, 2..32) itself; objdump drops the ` {` when the rep word is the last word of an enclosing rep body. [hardware] The body runs as many times as the count register says (0..7 tried), and the register is 0 afterwards; a count of 0 skips the body (0 iterations, register stays 0); the flags are those the body leaves (hw/fm1-2026-10-24-v3, hw/xiaodu-2026-12-10-copex)."
+notes = "objdump prints the body after this line, indented, then a line with }. JieLi's assembler takes `rep r1 {` + body + `}` and works out N (the body's length in bytes, 2..32) itself; objdump drops the ` {` when the rep word is the last word of an enclosing rep body. [hardware] A count of 0 skips the body; the flags are those the body leaves (hw/fm1-2026-10-24-v3, hw/xiaodu-2026-12-10-copex). Counts 32 and 63 give 1 and 32 iterations respectively, both leaving 31 (hw/fm1-2026-11-15-excprobe groups 4 and 5, fm1-edges)."
 
 [[insn.example]]
 bytes = "00 03"
@@ -2555,7 +2555,7 @@ group = "control"
 summary = "Release the shared core lock in the tested two-core application."
 status = "confirmed"
 sources = ["oracle", "compiler", "hardware"]
-notes = "Found by the oracle sweep; the name is what objdump prints, meaning not tested. [compiler] `__builtin_pi32v2_lockclr()` -> `lockclr`; pairs with lockset (see there). [hardware] hw/fm1-2026-10-24-v4: Two cases (flags 0 and 15) fell through without visible changes to registers, flags, sp, rets or scratch. Exclusion was not measured. [hardware] hw/fm1-2026-10-24-app4: CPU0 lockclr allows a CPU1 lockset blocked during the owner=1 interval to finish and observe the synchronized owner=0 store. Locked concurrent counters preserve all 2000 increments in two runs; the unlocked control loses updates. Release by a non-owner, recursive acquisition and implicit ordering remain untested."
+notes = "Found by the oracle sweep. [compiler] `__builtin_pi32v2_lockclr()` -> `lockclr`; pairs with lockset (see there). [hardware] hw/fm1-2026-10-24-v4: Two cases (flags 0 and 15) fell through without visible changes to registers, flags, sp, rets or scratch. Exclusion was not measured. [hardware] hw/fm1-2026-10-24-app4: CPU0 lockclr allows a CPU1 lockset blocked during the owner=1 interval to finish and observe the synchronized owner=0 store. Locked concurrent counters preserve all 2000 increments in two runs; the unlocked control loses updates. [fm1-edges] CPU1 can release CPU0's lock, and CPU0 can release CPU1's. Implicit ordering remains open."
 
 [[insn.example]]
 bytes = "40 00"
@@ -2570,7 +2570,7 @@ group = "control"
 summary = "Acquire the shared core lock; blocks while the other core holds it in the tested application."
 status = "confirmed"
 sources = ["oracle", "compiler", "hardware"]
-notes = "Found by the oracle sweep; the name is what objdump prints, meaning not tested. [compiler] `__builtin_pi32v2_lockset()` -> `lockset`. The AC79 SDK (FreeRTOS port, commented-out critical section) wraps the outermost critical-section entry in `lockset` with a per-CPU nesting count and csyncs, and leaves with `lockclr`: a multi-core exclusion lock. [hardware] hw/fm1-2026-10-24-v4: Two cases (flags 0 and 15), each followed immediately by lockclr, completed without visible changes to registers, flags, sp, rets or scratch. This does not establish lock ownership or exclusion. [hardware] hw/fm1-2026-10-24-app4: a verified cnum=1 worker remains before its protected load while CPU0 holds lockset; after CPU0 stores owner=0, synchronizes and executes lockclr, the worker completes and reads zero. Without the CPU0 lock it enters during the owner=1 interval. Concurrent 1000-increment loops on both cores produce 1455 without locks and 2000 in each of two runs with lockset/csync and csync/lockclr. These finite probes establish shared exclusion in this setup; recursion, fairness and implicit memory-ordering guarantees remain untested."
+notes = "Found by the oracle sweep. [compiler] `__builtin_pi32v2_lockset()` -> `lockset`. The AC79 SDK (FreeRTOS port, commented-out critical section) wraps the outermost critical-section entry in `lockset` with a per-CPU nesting count and csyncs, and leaves with `lockclr`: a multi-core exclusion lock. [hardware] hw/fm1-2026-10-24-v4: Two cases (flags 0 and 15), each followed immediately by lockclr, completed without visible changes to registers, flags, sp, rets or scratch. This does not establish lock ownership or exclusion. [hardware] hw/fm1-2026-10-24-app4: a verified cnum=1 worker remains before its protected load while CPU0 holds lockset; after CPU0 stores owner=0, synchronizes and executes lockclr, the worker completes and reads zero. Without the CPU0 lock it enters during the owner=1 interval. Concurrent 1000-increment loops on both cores produce 1455 without locks and 2000 in each of two runs with lockset/csync and csync/lockclr. [fm1-edges] CPU1's second acquisition waited for CPU0 to release the lock. Fairness and implicit ordering remain open."
 
 [[insn.example]]
 bytes = "41 00"
@@ -26113,7 +26113,7 @@ absent_on = ["r1", "r5"]
 summary = "Multiply half n and half m of rs (unsigned halves and an unsigned constant (0..511)) by the same constant: the product of half n is the odd (high) register of pair rd, that of half m the even one; each product is added to its register, clamped to 32 bits."
 status = "confirmed"
 sources = ["oracle", "hardware"]
-notes = "Layout fitted from sweeps of every second word after each first word (docs/ORACLE.md). Hardware (hw/fm1-2026-10-24): all 12 cases match; psr unchanged. hw/xiaodu-2026-12-10-copex confirms 32-bit unsigned clamping to 0xFFFFFFFF on overflow with psr unchanged. Was: meaning unknown beyond the syntax."
+notes = "Layout fitted from sweeps of every second word after each first word (docs/ORACLE.md). Hardware (hw/fm1-2026-10-24): all 12 cases match; psr unchanged. hw/xiaodu-2026-12-10-copex confirms 32-bit unsigned clamping to 0xFFFFFFFF on overflow with psr unchanged. [fm1-edges] Either lane can saturate while the other retains its in-range sum. Was: meaning unknown beyond the syntax."
 
 [[insn.example]]
 bytes = "c0 e5 08 00"
@@ -26254,7 +26254,7 @@ absent_on = ["r1", "r5"]
 summary = "Multiply half n and half m of rs (signed halves and a signed constant (-256..255)) by the same constant: the product of half n is the odd (high) register of pair rd, that of half m the even one; each product is added to its register, clamped to 32 bits."
 status = "confirmed"
 sources = ["oracle", "hardware"]
-notes = "Layout fitted from sweeps of every second word after each first word (docs/ORACLE.md). Hardware (hw/fm1-2026-10-24): all 12 cases match; psr unchanged. The accumulators are signed under ssat. hw/xiaodu-2026-12-10-copex confirms 32-bit signed clamping to 0x7FFFFFFF on positive overflow and 0x80000000 on negative overflow with psr unchanged. Was: meaning unknown beyond the syntax."
+notes = "Layout fitted from sweeps of every second word after each first word (docs/ORACLE.md). Hardware (hw/fm1-2026-10-24): all 12 cases match; psr unchanged. The accumulators are signed under ssat. hw/xiaodu-2026-12-10-copex confirms 32-bit signed clamping to 0x7FFFFFFF on positive overflow and 0x80000000 on negative overflow with psr unchanged. [fm1-edges] Both lanes can saturate at opposite limits in either order. Was: meaning unknown beyond the syntax."
 
 [[insn.example]]
 bytes = "c1 e5 08 00"
